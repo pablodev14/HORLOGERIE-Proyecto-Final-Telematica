@@ -1,0 +1,50 @@
+name: CI/CD — Luxury Watches
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    name: Build & Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Construir imagen Docker
+        run: docker build -t watches-backend:${{ github.sha }} -f Dockerfile ./backend
+
+      - name: Levantar servicios
+        run: docker compose up -d --build
+
+      - name: Esperar health check
+        run: sleep 15
+
+      - name: Verificar API
+        run: curl -f http://localhost/api/health
+
+      - name: Detener servicios
+        run: docker compose down
+
+  deploy:
+    name: Deploy to Production
+    runs-on: ubuntu-latest
+    needs: build-and-test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy vía SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host:     ${{ secrets.EC2_HOST }}
+          username: ec2-user
+          key:      ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            cd /opt/app
+            git pull origin main
+            docker compose up -d --build --remove-orphans
+            docker image prune -f
+            curl -f http://localhost/api/health && echo "✅ Deploy OK"
